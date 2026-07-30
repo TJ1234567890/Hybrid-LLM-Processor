@@ -128,7 +128,12 @@ simulation, and real run this project has done — see `reports/` for the number
   hallucination (reported honestly, not hidden — `reports/quality_eval_baseline.md`). Real
   end-to-end validation: 7/23 eligible segments escalated for **$0.000319** total
   (`reports/escalation_validation.md`). Full before/after writeup: `SNAPSHOT_AFTER_ESCALATION.md`.
-- **119 unit + integration tests, all green, zero skips**, re-confirmed across 6+ consecutive runs.
+- **The dashboard shows which model answered and what it actually said**, not just the routing
+  destination — added after using the app hands-on and noticing the gap (see `DECISIONS.md`).
+- **121 unit + integration tests, all green, zero skips**, re-confirmed across 6+ consecutive runs.
+  Full engineering-metrics rollup (codebase size, dependency counts, real cumulative cloud spend,
+  Docker image sizes): `PROGRESS.md`, "Engineering metrics at a glance," or `reports/
+  EVALUATION_REPORT.md` for the consolidated evaluation numbers.
 
 ## Setup (native, no Docker)
 
@@ -215,7 +220,7 @@ build` → serve `dist/` via nginx) — not implemented, since it wasn't what wa
 ```bash
 .venv/Scripts/python -m pytest -m unit -v          # fast, no external services
 .venv/Scripts/python -m pytest -m integration -v    # real Presidio; real Ollama if running
-.venv/Scripts/python -m pytest -m "unit or integration" -v   # both (119 tests)
+.venv/Scripts/python -m pytest -m "unit or integration" -v   # both (121 tests)
 ```
 
 Real evaluations (each writes a report into `reports/`):

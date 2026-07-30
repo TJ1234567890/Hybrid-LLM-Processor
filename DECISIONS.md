@@ -1,5 +1,68 @@
 # Decision Log
 
+## 2026-07-30 — Dashboard: show the actual model answer, not just where it was routed
+
+**Context:** after using the dashboard hands-on, the prompt tester showed *where* a segment was
+routed and *which model* handled it, but never *what the model actually said* — the `/process`
+endpoint was built purely as a routing-decision inspector (destination, backend, cost, latency)
+and never returned `LLMResponse.text` at all, by original design, not oversight.
+
+**Fixed in two small, additive steps:** (1) which specific model handled each segment — `backend`
+alone ("local"/"cloud") doesn't say *which* model, so `SegmentResult` gained a `model` field
+(`qwen3:14b`, `gemini-flash-lite-latest`), verified live: submitting "My SSN is..." showed `Cloud
+(gemini-flash-lite-latest)` for the benign parts and `Local (qwen3:14b)` for the SSN segment. (2)
+the actual answer text — `SegmentResult` gained `response_text`, safe to return even for a
+sensitive segment since that segment's answer came from the **local** model only and never left
+the machine; returning it to the same browser that sent the request doesn't touch the cloud-leak
+guarantee. Displayed per-segment, not concatenated into one reply — this router splits a prompt by
+sensitivity and answers each piece as its own independent model call, so showing one merged answer
+would misrepresent the architecture rather than just simplify it.
+
+**A real bug caught while verifying this live, not a code defect:** the first live check showed
+`"(no response)"` despite a successful, billed cloud call — traced to a *stale backend process
+from earlier in the session* still holding port 8000 with the pre-fix code; the new instance had
+silently failed to bind (`WinError 10048`) and every request was hitting the old process the whole
+time. Found by checking `netstat`/`tasklist` rather than assuming the new code was broken, killed
+the stale PID, and the real Gemini-generated banana bread recipe rendered correctly on the next
+check. Logged because it's the same "verify by executing, don't trust the first result" discipline
+this project has applied to every other finding, and a genuinely easy trap when iterating fast
+with background dev servers.
+
+## 2026-07-30 — Docker: containerize the backend + dashboard, bridge to host Ollama
+
+**Context:** asked whether the whole system could be spun up in a container to look at in a
+browser without a manual Python/Node setup. Real fork to resolve first: containerize Ollama too
+(GPU passthrough into Docker Desktop's WSL2 backend, a 9GB model layer, longer builds) or bridge
+to the Ollama already running natively on the host. Given a choice among three options (fully
+containerize, host-bridge, or a stub-only demo with no real local model), the host-bridge was
+chosen: full native GPU speed, no passthrough configuration, and a two-line compose change
+(`host.docker.internal:11434`) instead of a real infrastructure project.
+
+**Built:** `Dockerfile` (backend — Python 3.11-slim, installs the curated `pyproject.toml` deps
+rather than the full dev-inclusive `requirements.txt` freeze, downloads `en_core_web_lg` at build
+time, healthchecked), `frontend/Dockerfile` (Node 20-slim running the Vite dev server, not a
+production nginx+static build — the right tradeoff for "look at this in a browser," not for
+deploying it anywhere), `docker-compose.yml` wiring both plus `extra_hosts: host.docker.internal:
+host-gateway` for portability to native Linux Docker engines.
+
+**Genuinely tested, not just built:** started Docker Desktop, built both images, brought the stack
+up, and confirmed for real — a sensitive SSN prompt through the *containerized* backend correctly
+reached the *host's real* Qwen3 14B (8.7s latency matches real local inference, not a stub) while
+the surrounding benign text reached real Gemini; the frontend container's dev-server proxy
+correctly reached the backend container over the Docker network (not `127.0.0.1`, which doesn't
+resolve between sibling containers — required making the proxy target configurable via
+`VITE_BACKEND_URL`); and the dashboard rendered with zero console errors in a real headless-browser
+screenshot. Torn down cleanly afterward so the repo hands off a fresh `docker compose up --build`.
+
+**Real cost/resource footprint, measured not guessed:** backend image 3.12GB (dominated by
+`en_core_web_lg` + Presidio/spaCy's compiled dependencies), frontend image 408MB. Zero additional
+cloud spend — this is pure local infrastructure.
+
+**What's simplified on purpose, stated plainly rather than hidden:** the frontend container runs
+the dev server, not an optimized production build; a real deployment would add a multi-stage
+build (`npm run build` → nginx serving `dist/`) — logged as a natural next step, not implemented,
+since building a demo-viewable container was the actual ask.
+
 ## 2026-07-30 — Quality-escalation cascade: real validation results (hand-labeled + live run)
 
 **Context:** continuing directly from the cascade build below — code and 25 unit/integration
