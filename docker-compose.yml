@@ -1,0 +1,46 @@
+# Spins up the backend API + dashboard so you can see the system in a
+# browser without setting up a Python/Node environment by hand. Deliberately
+# does NOT containerize Ollama -- see README "Docker" section: the backend
+# connects to Ollama running natively on the host (host.docker.internal),
+# which is simpler and full-GPU-speed compared to containerized GPU
+# passthrough for a 9GB model.
+#
+# Prerequisite: Ollama must already be running on the host with the model
+# pulled (`ollama serve` + `ollama pull qwen3:14b`, or whatever
+# HLP_OLLAMA_MODEL below is set to) -- this compose file does not start it.
+#
+# Usage:
+#   cp .env.example .env   # fill in HLP_CLOUD_API_KEY if you want the real
+#                          # Gemini arm; leave blank to use the stub cloud
+#                          # client (no network calls, no cost)
+#   docker compose up --build
+#   open http://localhost:5173
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      HLP_OLLAMA_HOST: http://host.docker.internal:11434
+    env_file:
+      - .env
+    extra_hosts:
+      # host.docker.internal is predefined on Docker Desktop (Windows/Mac);
+      # this line is what makes it resolve on native Linux Docker engines too.
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./data:/data
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "5173:5173"
+    environment:
+      VITE_BACKEND_URL: http://backend:8000
+    depends_on:
+      - backend
