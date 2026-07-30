@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS routing_decisions (
     estimated_cost_usd REAL,
     redacted_text TEXT NOT NULL,
     circuit_state TEXT,
-    error TEXT
+    error TEXT,
+    mean_logprob REAL
 );
 CREATE INDEX IF NOT EXISTS idx_routing_decisions_request ON routing_decisions(request_id);
 CREATE INDEX IF NOT EXISTS idx_routing_decisions_destination ON routing_decisions(destination);
@@ -58,6 +59,11 @@ class AuditRecord(BaseModel):
     estimated_cost_usd: float | None = None
     circuit_state: str | None = None
     error: str | None = None
+    # Mean token log-probability from the local model's own response, when
+    # available (see QualityAssessor) -- stored so escalation trigger rate
+    # and the confidence-vs-escalation relationship can be analyzed from the
+    # audit trail after the fact, not just inferred from `reason` strings.
+    mean_logprob: float | None = None
 
 
 class AuditTrail:
@@ -80,8 +86,8 @@ class AuditTrail:
             INSERT INTO routing_decisions
                 (request_id, segment_index, timestamp_utc, entity_types, max_pii_score,
                  destination, reason, backend, model, latency_ms, estimated_cost_usd,
-                 redacted_text, circuit_state, error)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 redacted_text, circuit_state, error, mean_logprob)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record.request_id,
@@ -98,6 +104,7 @@ class AuditTrail:
                 record.redacted_text,
                 record.circuit_state,
                 record.error,
+                record.mean_logprob,
             ),
         )
         await self._conn.commit()

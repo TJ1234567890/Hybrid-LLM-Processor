@@ -63,6 +63,7 @@ def create_app(
                 latency_ms=d.response.latency_ms if d.response else None,
                 estimated_cost_usd=d.response.estimated_cost_usd if d.response else None,
                 error=d.error,
+                mean_logprob=d.mean_logprob,
             )
             for d in decisions
         ]
@@ -113,6 +114,7 @@ def create_app(
                 latency_ms=r["latency_ms"],
                 estimated_cost_usd=r["estimated_cost_usd"],
                 error=r["error"] if "error" in r.keys() else None,
+                mean_logprob=r["mean_logprob"] if "mean_logprob" in r.keys() else None,
             )
             for r in rows
         ]

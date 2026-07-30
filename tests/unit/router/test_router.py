@@ -33,6 +33,8 @@ async def _make_router(
     local_circuit_breaker: CircuitBreaker | None = None,
     complexity_classifier: FakeComplexityClassifier | None = None,
     enable_complexity_routing: bool = False,
+    enable_quality_escalation: bool = False,
+    quality_escalation_mean_logprob_threshold: float = -1.0,
 ):
     audit = AuditTrail(str(tmp_path / "audit.db"))
     await audit.connect()
@@ -48,6 +50,8 @@ async def _make_router(
         or CircuitBreaker(failure_threshold=5, window_s=60, reset_timeout_s=60),
         complexity_classifier=complexity_classifier,
         enable_complexity_routing=enable_complexity_routing,
+        enable_quality_escalation=enable_quality_escalation,
+        quality_escalation_mean_logprob_threshold=quality_escalation_mean_logprob_threshold,
     )
     return router, audit
 
@@ -337,4 +341,146 @@ async def test_complexity_classifier_never_consulted_for_sensitive_segments(tmp_
     assert decisions[0].reason == "pii_detected_above_threshold"
     assert classifier.calls == []  # sensitivity short-circuits before complexity is ever checked
     await audit.close()
+
+
+async def test_quality_escalation_off_by_default_ignores_low_confidence_local_answer(tmp_path):
+    """Even a very low-confidence local answer must not escalate unless
+    enable_quality_escalation is explicitly set -- mirrors the same
+    off-by-default safety pattern as complexity routing.
+    """
+    cloud = FakeLLMClient(backend="stub_cloud")
+    local = FakeLLMClient(backend="local", mean_logprob=-9.0, done_reason="stop")
+    classifier = FakeComplexityClassifier(label="simple")
+    router, audit = await _make_router(
+        tmp_path, detector=FakeDetector([]), local_client=local, cloud_client=cloud,
+        complexity_classifier=classifier, enable_complexity_routing=True,
+        enable_quality_escalation=False,
+    )
+
+    decisions = await router.process("what's the capital of France?")
+
+    assert decisions[0].destination == "local"
+    assert decisions[0].reason == "low_complexity_routed_local"
+    assert cloud.call_count == 0
+    await audit.close()
+
+
+async def test_low_confidence_local_answer_escalates_to_cloud_when_enabled(tmp_path):
+    cloud = FakeLLMClient(backend="stub_cloud")
+    local = FakeLLMClient(backend="local", mean_logprob=-9.0, done_reason="stop")
+    classifier = FakeComplexityClassifier(label="simple")
+    router, audit = await _make_router(
+        tmp_path, detector=FakeDetector([]), local_client=local, cloud_client=cloud,
+        complexity_classifier=classifier, enable_complexity_routing=True,
+        enable_quality_escalation=True,
+    )
+
+    decisions = await router.process("what's the capital of France?")
+
+    assert decisions[0].destination == "cloud"
+    assert "escalated_low_confidence_to_cloud" in decisions[0].reason
+    assert "low_token_confidence" in decisions[0].reason
+    assert local.call_count == 1
+    assert cloud.call_count == 1
+    await audit.close()
+
+
+async def test_confident_local_answer_does_not_escalate_when_enabled(tmp_path):
+    cloud = FakeLLMClient(backend="stub_cloud")
+    local = FakeLLMClient(backend="local", mean_logprob=-0.01, done_reason="stop")
+    classifier = FakeComplexityClassifier(label="simple")
+    router, audit = await _make_router(
+        tmp_path, detector=FakeDetector([]), local_client=local, cloud_client=cloud,
+        complexity_classifier=classifier, enable_complexity_routing=True,
+        enable_quality_escalation=True,
+    )
+
+    decisions = await router.process("what's the capital of France?")
+
+    assert decisions[0].destination == "local"
+    assert decisions[0].reason == "low_complexity_routed_local"
+    assert cloud.call_count == 0
+    await audit.close()
+
+
+async def test_escalation_keeps_weak_local_answer_when_cloud_also_fails(tmp_path):
+    """A weak local answer is still a real answer -- if the cloud escalation
+    attempt itself fails, keep the weak local response rather than blocking
+    a segment that was never privacy-restricted in the first place.
+    """
+    cloud = FakeLLMClient(backend="stub_cloud", fail_times=float("inf"))
+    local = FakeLLMClient(backend="local", mean_logprob=-9.0, done_reason="stop")
+    classifier = FakeComplexityClassifier(label="simple")
+    router, audit = await _make_router(
+        tmp_path, detector=FakeDetector([]), local_client=local, cloud_client=cloud,
+        complexity_classifier=classifier, enable_complexity_routing=True,
+        enable_quality_escalation=True,
+    )
+
+    decisions = await router.process("what's the capital of France?")
+
+    assert decisions[0].destination == "local"
+    assert "escalation_failed_kept_weak_local_answer" in decisions[0].reason
+    assert local.call_count == 1
+    assert cloud.call_count == 1
+    await audit.close()
+
+
+async def test_truncated_local_answer_escalates_even_with_high_logprob(tmp_path):
+    cloud = FakeLLMClient(backend="stub_cloud")
+    local = FakeLLMClient(backend="local", mean_logprob=-0.01, done_reason="length")
+    classifier = FakeComplexityClassifier(label="simple")
+    router, audit = await _make_router(
+        tmp_path, detector=FakeDetector([]), local_client=local, cloud_client=cloud,
+        complexity_classifier=classifier, enable_complexity_routing=True,
+        enable_quality_escalation=True,
+    )
+
+    decisions = await router.process("what's the capital of France?")
+
+    assert decisions[0].destination == "cloud"
+    assert "truncated_by_max_tokens" in decisions[0].reason
+    await audit.close()
+
+
+async def test_quality_escalation_never_applies_to_sensitive_segments(tmp_path):
+    """The critical safety guarantee for this whole feature: a sensitive
+    segment forced local must NEVER be escalated to cloud, no matter how low
+    its confidence score is. Escalation logic only exists inside
+    _route_local_first, which sensitivity-forced segments never reach --
+    this proves it, rather than trusting the code shape alone.
+    """
+    cloud = FakeLLMClient(backend="stub_cloud")
+    local = FakeLLMClient(backend="local", mean_logprob=-9.0, done_reason="length")
+    classifier = FakeComplexityClassifier(label="simple")
+    detector = FakeDetector([_finding(score=0.9, start=0, end=100)])
+    router, audit = await _make_router(
+        tmp_path, detector=detector, local_client=local, cloud_client=cloud,
+        complexity_classifier=classifier, enable_complexity_routing=True,
+        enable_quality_escalation=True,
+    )
+
+    decisions = await router.process("some sensitive content that happens to get a weak local answer")
+
+    assert decisions[0].destination == "local"
+    assert decisions[0].reason == "pii_detected_above_threshold"
+    assert cloud.call_count == 0, "sensitive content must never escalate to cloud regardless of confidence"
+    assert classifier.calls == []
+    await audit.close()
+
+
+async def test_quality_escalation_records_mean_logprob_in_audit_trail(tmp_path):
+    cloud = FakeLLMClient(backend="stub_cloud")
+    local = FakeLLMClient(backend="local", mean_logprob=-9.0, done_reason="stop")
+    classifier = FakeComplexityClassifier(label="simple")
+    router, audit = await _make_router(
+        tmp_path, detector=FakeDetector([]), local_client=local, cloud_client=cloud,
+        complexity_classifier=classifier, enable_complexity_routing=True,
+        enable_quality_escalation=True,
+    )
+
+    await router.process("what's the capital of France?")
+
+    rows = await audit.fetch_all()
+    assert rows[0]["mean_logprob"] == pytest.approx(-9.0)
     await audit.close()

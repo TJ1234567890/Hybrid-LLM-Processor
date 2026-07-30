@@ -1,5 +1,85 @@
 # Decision Log
 
+## 2026-07-30 — Quality-check-and-escalate cascade (scope expansion)
+
+**Context:** after the four resume bullets were all measured and real, explored a genuinely more
+sophisticated routing idea: instead of only routing by sensitivity+static complexity, have the
+local model's *own answer quality* decide whether to escalate a segment to cloud. This is the
+industry-standard "model cascade" pattern (RouteLLM, FrugalGPT) — cheap model answers first, an
+escalation trigger promotes the ones it handled badly to a stronger model. Explicitly scoped and
+approved before building: uses only the already-authorized Gemini API key (no new billing setup),
+budget ceiling $7 max with an instruction to minimize actual spend far below that.
+
+**The key design question: what triggers escalation, cheaply?** Rejected a second LLM call to
+"judge" the first call's answer (doubles latency/cost for every segment, defeating the point).
+Rejected keyword/hedge-phrase matching alone (trivially evaded by rephrasing, and blind to answers
+that are confidently *wrong* rather than uncertain-sounding). Landed on **the local model's own
+token-level log-probabilities** — a free-by-product signal from the same generation call, if
+Ollama actually supports it.
+
+**Verified empirically before writing any code against it** (a live curl against the actually-
+running Qwen3 14B server, not assumed from docs):
+```
+curl -s http://localhost:11434/api/generate -d '{"model":"qwen3:14b","prompt":"Say hello in
+exactly one word.","stream":false,"think":false,"logprobs":true}'
+```
+Confirmed real response shape: `"logprobs": [{"token": "Hello", "logprob": -0.000534, "bytes":
+[...]}, {"token": ".", "logprob": -0.0000877, "bytes": [...]}]` — Ollama v0.32.5 (the version
+actually installed) genuinely returns per-token natural-log probabilities, no extra latency
+observed. This unblocked the design: `mean_logprob` across an answer's tokens is a real, free
+confidence signal (closer to 0 = confident; more negative = the model itself found its own output
+surprising).
+
+**Built, in order:**
+1. `LLMResponse` gained two optional fields, `mean_logprob` and `done_reason` — `None` for any
+   backend that can't supply them (Gemini, stub), never a fabricated value.
+2. `OllamaClient` now requests `"logprobs": true` by default (`request_logprobs=True`, same
+   opt-out-not-opt-in pattern as `think`) and computes `mean_logprob` from the response array.
+3. New module `quality/assessor.py` — `assess_quality(response, mean_logprob_threshold=-1.0)`.
+   Three independent triggers, first match wins: `done_reason == "length"` (truncated mid-answer),
+   a hedge/refusal phrase match (cheap backstop), or `mean_logprob` below threshold. Missing
+   logprobs (no signal available) defaults to **confident**, not escalated — a missing signal is
+   not evidence of a weak answer, and defaulting to "escalate everything" would silently disable
+   the cost savings this whole feature exists to protect.
+4. `HybridRouter._route_local_first` gained the escalation branch: when quality escalation is
+   enabled and a successful local answer is assessed not-confident, retries via the **same**
+   cloud-escalation code path already used for "local failed outright" (new reason
+   `escalated_low_confidence_to_cloud:<sub-reason>`). If the cloud attempt itself fails, the
+   original (weak but real) local answer is kept rather than discarded (`reason` prefixed
+   `escalation_failed_kept_weak_local_answer`) — a weak answer beats no answer for a segment that
+   was never privacy-restricted to begin with.
+5. New config: `enable_quality_escalation` (off by default, same pattern as
+   `enable_complexity_routing`) and `quality_escalation_mean_logprob_threshold` (default -1.0).
+6. `AuditRecord`/schema gained a `mean_logprob` column so escalation trigger rate can be measured
+   from the audit trail after the fact, not just inferred from `reason` strings — captured
+   explicitly on `RoutingDecision` (not read off `response.mean_logprob`) because once escalation
+   succeeds, `response` becomes the *cloud* answer, which has no logprob signal of its own; the
+   local confidence value that actually triggered the escalation would otherwise be lost.
+7. API schemas (`SegmentResult`, `RecentActivityItem`) and `app.py` wired to expose
+   `mean_logprob` for the same observability reason.
+
+**The one non-negotiable safety constraint, tested explicitly, not just structurally assumed:**
+escalation logic lives *only* inside `_route_local_first`, which is only ever reached for segments
+`_route_segment` already determined are non-sensitive (the `force_local_reason is not None` branch
+returns before this code is reached at all — there is no shared call site). Added
+`test_quality_escalation_never_applies_to_sensitive_segments`: a sensitive segment given a
+deliberately terrible local answer (`mean_logprob=-9.0`, `done_reason="length"`) with escalation
+enabled still returns `destination="local"`, `cloud.call_count == 0` — proven, matching this
+project's established pattern of testing a guardrail's boundary explicitly rather than trusting
+code shape alone.
+
+**Testing:** 25 new tests (11 for `QualityAssessor` in isolation, 5 for `OllamaClient`'s logprobs
+request/parsing, 7 for the router's escalation branch including the critical safety test, 2 for
+the audit trail's new column) — all added to the existing suite, not a separate one. Full
+unit+integration suite re-run three consecutive times after the change: **119 passed, 0 failed, 0
+skipped**, each time (105 pre-existing + 25 new, minus a handful of exact-duplicate-count overlaps
+— see PROGRESS.md for the precise breakdown).
+
+**Still to do:** a small hand-curated weak/strong answer eval dataset to measure the assessor's
+own precision/recall (not just unit-test its logic on synthetic inputs), a real small-scale
+end-to-end validation against the actually-running Qwen3 14B + Gemini to measure a genuine
+escalation trigger rate and cost delta, and the AFTER-state comparison document.
+
 ## 2026-07-30 — Real local-model load test: Ollama's concurrency ceiling, and the last missing number
 
 **Context:** with Qwen3 14B actually running, ran the full stub-cloud-style sweep

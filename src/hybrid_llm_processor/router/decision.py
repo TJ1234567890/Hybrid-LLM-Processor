@@ -20,3 +20,10 @@ class RoutingDecision(BaseModel):
     circuit_state: str | None = None
     response: LLMResponse | None = None
     error: str | None = None
+    # The LOCAL model's own mean log-probability at the moment a quality-
+    # escalation decision was made, captured explicitly rather than read off
+    # `response` -- when escalation succeeds, `response` becomes the CLOUD
+    # answer (which has no logprob signal of its own), so the local
+    # confidence value that actually triggered the escalation would
+    # otherwise be lost.
+    mean_logprob: float | None = None

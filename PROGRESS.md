@@ -6,6 +6,14 @@ this file at every meaningful checkpoint — not just at the very end of a work 
 
 ## Current phase
 
+**Phase 7: in progress — quality-check-and-escalate cascade.** Phase 6 (below) is complete and
+frozen as `SNAPSHOT_BEFORE_ESCALATION.md`. Now building a third routing dimension on top of it: the
+local model's own token-level confidence (real Ollama `logprobs`, confirmed empirically) decides
+whether to escalate a locally-answered segment to cloud. Code + 25 new tests done (119 unit+
+integration passing, 3 consecutive clean runs, zero skips). Remaining: hand-curated weak/strong
+eval dataset, real small-scale Qwen3+Gemini validation (budget: max $7, minimize actual spend,
+uses only the already-authorized API key), then `SNAPSHOT_AFTER_ESCALATION.md` with the comparison.
+
 **Phase 6: complete.** Both arms are genuinely running (Ollama + Qwen3 14B locally, Gemini in the
 cloud) and every number in `reports/EVALUATION_REPORT.md` is real — no more "pending Ollama"
 caveats. Ten real bugs have been found and fixed purely by executing the system (full list in

@@ -91,6 +91,13 @@ if settings.enable_complexity_routing:
         implication="non-sensitive segments classified 'simple' route local-first, not "
         "cloud-first -- see DECISIONS.md, 'Complexity-aware routing'",
     )
+if settings.enable_quality_escalation:
+    logger.warning(
+        "quality_escalation_cascade_enabled",
+        threshold=settings.quality_escalation_mean_logprob_threshold,
+        implication="a local-first answer with low token-level confidence escalates to cloud "
+        "-- see DECISIONS.md, 'Quality-check-and-escalate cascade'",
+    )
 
 _router = HybridRouter(
     detector=_detector,
@@ -103,6 +110,8 @@ _router = HybridRouter(
     local_circuit_breaker=_local_circuit_breaker,
     complexity_classifier=_complexity_classifier,
     enable_complexity_routing=settings.enable_complexity_routing,
+    enable_quality_escalation=settings.enable_quality_escalation,
+    quality_escalation_mean_logprob_threshold=settings.quality_escalation_mean_logprob_threshold,
 )
 
 

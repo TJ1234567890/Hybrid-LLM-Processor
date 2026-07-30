@@ -76,6 +76,79 @@ async def test_generate_success_parses_response():
     assert response.latency_ms >= 0.0
 
 
+async def test_generate_requests_logprobs_by_default():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.read())
+        return httpx.Response(200, json={"response": "ok"})
+
+    client = _client_with_handler(handler)
+    await client.generate("hi")
+
+    assert captured["body"]["logprobs"] is True
+
+
+async def test_generate_can_disable_logprobs_request():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.read())
+        return httpx.Response(200, json={"response": "ok"})
+
+    client = _client_with_handler(handler, request_logprobs=False)
+    await client.generate("hi")
+
+    assert captured["body"]["logprobs"] is False
+
+
+async def test_generate_computes_mean_logprob_from_response():
+    """Matches the real shape confirmed against a live Ollama server (see
+    DECISIONS.md): a list of {"token", "logprob", "bytes"} entries.
+    """
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "response": "Hello.",
+                "done_reason": "stop",
+                "logprobs": [
+                    {"token": "Hello", "logprob": -0.0005344984820112586, "bytes": [72, 101]},
+                    {"token": ".", "logprob": -8.77418860909529e-05, "bytes": [46]},
+                ],
+            },
+        )
+
+    client = _client_with_handler(handler)
+    response = await client.generate("hi")
+
+    expected_mean = (-0.0005344984820112586 + -8.77418860909529e-05) / 2
+    assert response.mean_logprob == pytest.approx(expected_mean)
+    assert response.done_reason == "stop"
+
+
+async def test_generate_leaves_mean_logprob_none_when_absent_from_response():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"response": "ok"})
+
+    client = _client_with_handler(handler)
+    response = await client.generate("hi")
+
+    assert response.mean_logprob is None
+    assert response.done_reason is None
+
+
+async def test_generate_leaves_mean_logprob_none_when_logprobs_is_empty_list():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"response": "ok", "logprobs": []})
+
+    client = _client_with_handler(handler)
+    response = await client.generate("hi")
+
+    assert response.mean_logprob is None
+
+
 async def test_timeout_raises_model_unavailable():
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.TimeoutException("timed out", request=request)

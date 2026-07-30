@@ -72,12 +72,18 @@ class FakeLLMClient(LLMClient):
         fail_times: float = 0,
         latency_ms: float = 5.0,
         cost_usd: float = 0.0,
+        response_text: str | None = None,
+        mean_logprob: float | None = None,
+        done_reason: str | None = None,
     ) -> None:
         self.backend = backend  # type: ignore[assignment]
         self._model = model
         self._fail_times = fail_times
         self._latency_ms = latency_ms
         self._cost_usd = cost_usd
+        self._response_text = response_text
+        self._mean_logprob = mean_logprob
+        self._done_reason = done_reason
         self.call_count = 0
         self.prompts: list[str] = []
 
@@ -87,13 +93,15 @@ class FakeLLMClient(LLMClient):
         if self.call_count <= self._fail_times:
             raise ModelUnavailableError(f"simulated failure #{self.call_count}")
         return LLMResponse(
-            text=f"echo: {prompt}",
+            text=self._response_text if self._response_text is not None else f"echo: {prompt}",
             model=self._model,
             backend=self.backend,  # type: ignore[arg-type]
             latency_ms=self._latency_ms,
             prompt_tokens=len(prompt.split()),
             completion_tokens=len(prompt.split()),
             estimated_cost_usd=self._cost_usd,
+            mean_logprob=self._mean_logprob,
+            done_reason=self._done_reason,
         )
 
     async def health_check(self) -> bool:

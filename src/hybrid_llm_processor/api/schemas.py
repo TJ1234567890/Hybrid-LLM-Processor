@@ -20,6 +20,7 @@ class SegmentResult(BaseModel):
     latency_ms: float | None = None
     estimated_cost_usd: float | None = None
     error: str | None = None
+    mean_logprob: float | None = None
 
 
 class ProcessResponse(BaseModel):
@@ -55,3 +56,4 @@ class RecentActivityItem(BaseModel):
     latency_ms: float | None
     estimated_cost_usd: float | None
     error: str | None
+    mean_logprob: float | None = None

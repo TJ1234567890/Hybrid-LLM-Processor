@@ -22,6 +22,7 @@ from hybrid_llm_processor.guardrails import (
     ResourceExhaustedError,
 )
 from hybrid_llm_processor.llm_clients import LLMClient, LLMResponse, ModelUnavailableError
+from hybrid_llm_processor.quality import assess_quality
 from hybrid_llm_processor.router.decision import RoutingDecision
 from hybrid_llm_processor.router.segmenter import Segment, segment_prompt
 
@@ -36,6 +37,8 @@ REASON_CLOUD_AND_LOCAL_FAILED = "cloud_and_local_failed"
 REASON_LOW_COMPLEXITY_ROUTED_LOCAL = "low_complexity_routed_local"
 REASON_LOCAL_FAILED_FALLBACK_CLOUD = "local_failed_fallback_cloud"
 REASON_LOCAL_AND_CLOUD_FAILED = "local_and_cloud_failed"
+REASON_ESCALATED_LOW_CONFIDENCE = "escalated_low_confidence_to_cloud"
+REASON_ESCALATION_FAILED_KEPT_LOCAL = "escalation_failed_kept_weak_local_answer"
 
 
 def _redact_for_audit(segment: Segment) -> str:
@@ -59,6 +62,8 @@ class HybridRouter:
         local_circuit_breaker: CircuitBreaker | None = None,
         complexity_classifier: TaskComplexityClassifier | None = None,
         enable_complexity_routing: bool = False,
+        enable_quality_escalation: bool = False,
+        quality_escalation_mean_logprob_threshold: float = -1.0,
     ) -> None:
         self._detector = detector
         self._local_client = local_client
@@ -78,6 +83,16 @@ class HybridRouter:
         # off so it can't change any already-validated default behavior.
         self._complexity_classifier = complexity_classifier
         self._enable_complexity_routing = enable_complexity_routing and complexity_classifier is not None
+        # Quality-check-and-escalate cascade (scope expansion, off by
+        # default -- see DECISIONS.md). ONLY ever consulted inside
+        # _route_local_first, which is itself only reachable for segments
+        # _route_segment already determined are non-sensitive (the
+        # `force_local_reason is not None` branch returns before complexity/
+        # quality logic is ever reached). This is a structural guarantee, not
+        # a runtime check: there is no code path from a sensitivity-forced
+        # local call into this escalation logic to accidentally trip.
+        self._enable_quality_escalation = enable_quality_escalation
+        self._quality_escalation_mean_logprob_threshold = quality_escalation_mean_logprob_threshold
         # Separate breaker for the LOCAL arm. Found via load testing: a dead/
         # unreachable local model means every request pays a full connection
         # attempt (which can be seconds, not milliseconds, depending on the
@@ -257,6 +272,49 @@ class HybridRouter:
     ) -> RoutingDecision:
         local_response = await self._call_local(segment.text)
         if local_response is not None:
+            if self._enable_quality_escalation:
+                assessment = assess_quality(
+                    local_response, mean_logprob_threshold=self._quality_escalation_mean_logprob_threshold
+                )
+                if not assessment.confident:
+                    # The local answer came back but is weak by its own
+                    # token-confidence signal. This segment was never
+                    # privacy-restricted to begin with (complexity routing
+                    # only ever sent it local first as a cost optimization),
+                    # so trying cloud here is safe -- reuses the exact same
+                    # cloud-escalation path as the "local failed outright"
+                    # case below, just triggered by "weak" instead of "absent".
+                    cloud_response, cloud_error = await self._call_cloud_guarded(segment.text)
+                    circuit_state = self._circuit_breaker.state.value
+                    if cloud_response is not None:
+                        return RoutingDecision(
+                            request_id=request_id,
+                            segment_index=index,
+                            is_sensitive=False,
+                            max_pii_score=max_score,
+                            entity_types=entity_types,
+                            destination="cloud",
+                            reason=f"{REASON_ESCALATED_LOW_CONFIDENCE}:{assessment.reason}",
+                            circuit_state=circuit_state,
+                            response=cloud_response,
+                            mean_logprob=assessment.mean_logprob,
+                        )
+                    # Cloud escalation itself failed/unavailable -- don't
+                    # throw away a real (if weak) local answer just because
+                    # the upgrade attempt didn't pan out; still non-sensitive,
+                    # still better than a blocked segment.
+                    return RoutingDecision(
+                        request_id=request_id,
+                        segment_index=index,
+                        is_sensitive=False,
+                        max_pii_score=max_score,
+                        entity_types=entity_types,
+                        destination="local",
+                        reason=f"{REASON_ESCALATION_FAILED_KEPT_LOCAL}:{assessment.reason}:{cloud_error}",
+                        circuit_state=circuit_state,
+                        response=local_response,
+                        mean_logprob=assessment.mean_logprob,
+                    )
             return RoutingDecision(
                 request_id=request_id,
                 segment_index=index,
@@ -266,6 +324,7 @@ class HybridRouter:
                 destination="local",
                 reason=REASON_LOW_COMPLEXITY_ROUTED_LOCAL,
                 response=local_response,
+                mean_logprob=local_response.mean_logprob,
             )
 
         # Local failed: unlike the sensitive path, there's no privacy reason
@@ -341,5 +400,6 @@ class HybridRouter:
                 estimated_cost_usd=response.estimated_cost_usd if response else None,
                 circuit_state=decision.circuit_state,
                 error=decision.error,
+                mean_logprob=decision.mean_logprob,
             )
         )

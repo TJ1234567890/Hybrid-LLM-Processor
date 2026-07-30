@@ -82,6 +82,20 @@ class Settings(BaseSettings):
     # opts in after confirming the classifier's accuracy on their own traffic.
     enable_complexity_routing: bool = False
 
+    # --- Quality-escalation cascade (scope expansion, off by default) ---
+    # See DECISIONS.md, "Quality-check-and-escalate cascade." A second,
+    # independent cost/quality optimization layered on top of complexity
+    # routing: when a non-sensitive, local-first segment's own answer comes
+    # back with low token-level confidence (via Ollama's real logprobs, see
+    # OllamaClient/QualityAssessor), escalate it to the cloud arm instead of
+    # accepting a weak answer just because it was cheap. Off by default for
+    # the same reason enable_complexity_routing is: it must never change
+    # already-validated default behavior until a deployer opts in. Also
+    # structurally cannot affect sensitivity-forced-local segments -- see
+    # HybridRouter._route_local_first, the only call site this ever runs in.
+    enable_quality_escalation: bool = False
+    quality_escalation_mean_logprob_threshold: float = -1.0
+
     # --- Audit trail ---
     audit_db_path: str = "data/audit.db"
 
