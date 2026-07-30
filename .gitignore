@@ -1,0 +1,45 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+.venv/
+venv/
+.runtime/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+coverage.xml
+
+# Node / frontend
+node_modules/
+frontend/dist/
+frontend/build/
+frontend/*.tsbuildinfo
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Local runtime data (audit trail DB, logs, model caches)
+data/*.db
+data/*.db-*
+data/*.log
+logs/
+*.log
+models/
+ollama_models/
+
+# Load test / eval output artifacts
+reports/*.json
+reports/*.html
+!reports/.gitkeep
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
