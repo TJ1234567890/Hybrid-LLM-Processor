@@ -121,42 +121,61 @@ export function PromptTester({ onSubmitted }: Props) {
             Routed to {lastResult.segments.length}{" "}
             {lastResult.segments.length === 1 ? "segment" : "segments"}:
           </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             {lastResult.segments.map((segment) => (
-              <div
-                key={segment.segment_index}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  fontSize: 13,
-                  color: "var(--text-primary)",
-                }}
-              >
-                <span
-                  aria-hidden
+              <div key={segment.segment_index}>
+                <div
                   style={{
-                    width: 8,
-                    height: 8,
-                    borderRadius: "50%",
-                    background: DESTINATION_COLOR[segment.destination] ?? "var(--text-secondary)",
-                    flexShrink: 0,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    fontSize: 13,
+                    color: "var(--text-primary)",
                   }}
-                />
-                <span style={{ fontWeight: 600, textTransform: "capitalize" }}>
-                  {segment.destination}
-                </span>
-                {segment.model && (
-                  <span style={{ color: "var(--text-secondary)" }}>({segment.model})</span>
-                )}
-                <span style={{ color: "var(--text-secondary)" }}>
-                  — {humanizeReason(segment.reason)}
-                </span>
-                {segment.mean_logprob !== null && (
-                  <span style={{ color: "var(--text-secondary)", fontSize: 12 }}>
-                    logprob {segment.mean_logprob.toFixed(3)}
+                >
+                  <span
+                    aria-hidden
+                    style={{
+                      width: 8,
+                      height: 8,
+                      borderRadius: "50%",
+                      background: DESTINATION_COLOR[segment.destination] ?? "var(--text-secondary)",
+                      flexShrink: 0,
+                    }}
+                  />
+                  <span style={{ fontWeight: 600, textTransform: "capitalize" }}>
+                    {segment.destination}
                   </span>
-                )}
+                  {segment.model && (
+                    <span style={{ color: "var(--text-secondary)" }}>({segment.model})</span>
+                  )}
+                  <span style={{ color: "var(--text-secondary)" }}>
+                    — {humanizeReason(segment.reason)}
+                  </span>
+                  {segment.mean_logprob !== null && (
+                    <span style={{ color: "var(--text-secondary)", fontSize: 12 }}>
+                      logprob {segment.mean_logprob.toFixed(3)}
+                    </span>
+                  )}
+                </div>
+                {/* Each segment is its own independent model call on its own
+                    slice of the prompt (this router splits by sensitivity,
+                    it doesn't reassemble one conversational reply) -- shown
+                    per-segment rather than concatenated, so it isn't
+                    misread as a single coherent chat answer. */}
+                <div
+                  style={{
+                    marginLeft: 16,
+                    marginTop: 2,
+                    paddingLeft: 10,
+                    borderLeft: "2px solid var(--border)",
+                    fontSize: 13,
+                    color: segment.response_text ? "var(--text-primary)" : "var(--status-critical)",
+                    whiteSpace: "pre-wrap",
+                  }}
+                >
+                  {segment.response_text ?? segment.error ?? "(no response)"}
+                </div>
               </div>
             ))}
           </div>

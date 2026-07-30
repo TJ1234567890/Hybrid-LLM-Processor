@@ -70,6 +70,21 @@ async def test_process_reports_which_model_handled_each_segment(tmp_path):
     await audit.close()
 
 
+async def test_process_returns_the_actual_model_answer_text(tmp_path):
+    """The dashboard needs to show what was actually said, not just where the
+    segment was routed -- this is the field it reads. Safe to return even
+    for a sensitive segment, since that segment's answer came from the LOCAL
+    model only (never left the machine); showing it back in the requester's
+    own browser doesn't touch the cloud-leak guarantee.
+    """
+    client, audit = await _make_client(tmp_path)
+    response = await client.post("/process", json={"prompt": "what's the weather like"})
+
+    body = response.json()
+    assert body["segments"][0]["response_text"] == "echo: what's the weather like"
+    await audit.close()
+
+
 async def test_process_sensitive_content_never_reaches_cloud(tmp_path):
     cloud = FakeLLMClient(backend="stub_cloud")
     finding = PiiFinding(entity_type="US_SSN", start=0, end=100, score=0.9, text="")

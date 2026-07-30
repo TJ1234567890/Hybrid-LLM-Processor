@@ -40,6 +40,7 @@ export interface SegmentResult {
   reason: string;
   backend: string | null;
   model: string | null;
+  response_text: string | null;
   latency_ms: number | null;
   estimated_cost_usd: number | null;
   error: string | null;
