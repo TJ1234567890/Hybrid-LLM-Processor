@@ -1,5 +1,67 @@
 # Decision Log
 
+## 2026-07-30 — Quality-escalation cascade: real validation results (hand-labeled + live run)
+
+**Context:** continuing directly from the cascade build below — code and 25 unit/integration
+tests were done and green, but unit tests alone only prove the assessor's *logic* is correct
+against synthetic mean_logprob values a test author chose. The real question — does token
+confidence actually correlate with real answer quality? — needed real model output.
+
+**Step 1: hand-labeled real-world precision/recall** (`scripts/capture_quality_eval_responses.py`
++ `scripts/run_quality_assessor_eval.py`, full writeup: `reports/quality_eval_baseline.md`). Sent
+20 curated prompts (confident-factual, obscure-but-real trivia, genuinely unanswerable, subjective,
+ambiguous, arithmetic) to the real, locally-running Qwen3 14B — zero cloud cost, pure local
+inference. Hand-labeled each real response "weak" or "strong" by checking it against independently
+verified facts, not by construction. **Result: 19/20 real answers were correct or appropriately
+hedged; the assessor correctly left all 19 alone (100% specificity — it never wastes a cloud call
+on an answer that didn't need one).** The one real miss: asked to compute 347 × 289, Qwen3 answered
+**100,363** — verified independently, the correct answer is **100,283** — stated with **no
+hedging and a mean_logprob of -0.00076**, indistinguishable in magnitude from several genuinely
+correct confident answers in the same run (e.g. -0.0000011 for "capital of France"). **Recall on
+this one hallucination case: 0/1.** Reported plainly rather than smoothed over: mean token
+log-probability measures linguistic predictability of the model's own phrasing, not factual
+correctness — a fluent, memorized-sounding wrong answer looks just as confident as a correct one.
+This is a real, known limitation of logprob-based confidence scoring generally, demonstrated
+concretely here rather than asserted from theory. It means the cascade should be described as
+catching hedging/uncertainty/truncation — a real, useful, and now-measured signal — not as a
+general-purpose fact-checker; catching confident hallucination would need a different mechanism
+entirely (e.g. self-consistency sampling or real fact verification), out of scope for this feature.
+
+**Step 2: real end-to-end validation** (`scripts/run_escalation_validation.py`, full writeup:
+`reports/escalation_validation.md`). 20 requests through the complete real `HybridRouter` — real
+Presidio, real `TaskComplexityClassifier`, real Qwen3 14B, real Gemini — with both
+`enable_complexity_routing` and `enable_quality_escalation` on, using a demo threshold (`-0.15`,
+explicitly not proposed as a production default — see the specificity-vs-recall finding above for
+why a 20-example sample can't responsibly tune one). **Real result, from the real audit trail: 26
+total segments from 20 requests (3 prompts split further because Presidio flagged "France", "the
+United States", and "Julius Caesar" — the same LOCATION/PERSON over-flagging already documented in
+`reports/pii_eval_baseline.md`, reproducing itself here in an unrelated feature's validation run).
+Of 23 non-PII-forced (complexity/quality-eligible) segments, 7 genuinely escalated to real Gemini
+(30.4%), total real cost **$0.000319** for the entire run.** All 3 PII-forced segments show
+`reason="pii_detected_above_threshold"` in the real audit trail and were never touched by
+escalation — the safety guarantee proven in `test_quality_escalation_never_applies_to_sensitive_
+segments` holding in a live run, not just a unit test. The same 347×289 hallucination, run again
+for real in this end-to-end pass, again stayed local un-escalated (`mean_logprob=-0.0006`) —
+independently reproducing the exact same limitation a second time, which is itself a useful,
+honest confirmation rather than a coincidence to wave away.
+
+**A reporting nuance found while writing this up (not a router bug):** the validation script's
+live console table only printed `decisions[0]` per request, missing the escalated segment that
+happened to be the third segment of the "France" prompt after PII splitting — the script's live
+output showed 6 escalations; querying the real audit trail directly afterward showed the true
+count is 7. The router was correct throughout; the ad-hoc script's summary just wasn't reading all
+segments. Caught by checking the actual database instead of trusting the script's own print
+statements — the same "verify by executing, don't trust the summary" discipline this project has
+applied all session.
+
+**Total real cloud spend for this entire scope expansion: $0.000319** — against the user's
+authorized $7 ceiling (explicitly instructed to minimize actual spend well below that), a
+negligible fraction of one cent.
+
+**Full test suite re-confirmed:** 6 consecutive clean runs across this scope expansion (3 during
+development, 3 more after the real validation scripts were added), each **119 passed, 0 failed, 0
+skipped** — zero flakiness across a full day's worth of iteration.
+
 ## 2026-07-30 — Quality-check-and-escalate cascade (scope expansion)
 
 **Context:** after the four resume bullets were all measured and real, explored a genuinely more

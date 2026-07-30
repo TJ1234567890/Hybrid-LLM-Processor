@@ -6,13 +6,17 @@ this file at every meaningful checkpoint — not just at the very end of a work 
 
 ## Current phase
 
-**Phase 7: in progress — quality-check-and-escalate cascade.** Phase 6 (below) is complete and
-frozen as `SNAPSHOT_BEFORE_ESCALATION.md`. Now building a third routing dimension on top of it: the
-local model's own token-level confidence (real Ollama `logprobs`, confirmed empirically) decides
-whether to escalate a locally-answered segment to cloud. Code + 25 new tests done (119 unit+
-integration passing, 3 consecutive clean runs, zero skips). Remaining: hand-curated weak/strong
-eval dataset, real small-scale Qwen3+Gemini validation (budget: max $7, minimize actual spend,
-uses only the already-authorized API key), then `SNAPSHOT_AFTER_ESCALATION.md` with the comparison.
+**Phase 7: complete.** Quality-check-and-escalate cascade built, tested, and validated on top of
+the frozen `SNAPSHOT_BEFORE_ESCALATION.md` baseline. A third routing dimension: the local model's
+own token-level confidence (real Ollama `logprobs`, confirmed empirically before writing code
+against it) decides whether to escalate a locally-answered, non-sensitive segment to cloud. 25 new
+tests (119 unit+integration total, 6 consecutive clean runs across the whole scope expansion, zero
+skips, zero flakiness). Real hand-labeled precision/recall against the actual Qwen3 14B
+(`reports/quality_eval_baseline.md`: 100% specificity, 0/1 recall on a real arithmetic
+hallucination — an honest, reported limitation, not hidden). Real end-to-end validation against
+real Qwen3 + real Gemini (`reports/escalation_validation.md`: 7/23 eligible segments escalated,
+$0.000319 total real cost, safety guarantee reconfirmed live). Full before/after comparison:
+`SNAPSHOT_AFTER_ESCALATION.md`.
 
 **Phase 6: complete.** Both arms are genuinely running (Ollama + Qwen3 14B locally, Gemini in the
 cloud) and every number in `reports/EVALUATION_REPORT.md` is real — no more "pending Ollama"
@@ -46,6 +50,14 @@ expansions, and the money-gate/local-model decisions are all measured, tested, a
   errors, live-verified showing a real sensitive segment routing to `local` (not `blocked`) for
   the first time this session.
 - `requirements.txt` (pinned `pip freeze`) generated per explicit request.
+- **Quality-check-and-escalate cascade (2nd scope expansion, phase 7)**: a third routing dimension
+  on top of sensitivity+complexity — local model's own token-confidence (real Ollama `logprobs`)
+  decides whether to escalate a weak local answer to cloud. 25 new tests (119 total, 6 consecutive
+  clean runs). Real hand-labeled precision/recall (100% specificity, 0/1 recall on a real
+  arithmetic hallucination, honestly reported) and a real end-to-end validation (7/23 eligible
+  segments escalated, $0.000319 total real cost) — see `reports/quality_eval_baseline.md`,
+  `reports/escalation_validation.md`, `SNAPSHOT_BEFORE_ESCALATION.md`,
+  `SNAPSHOT_AFTER_ESCALATION.md`.
 
 ## The ten real bugs found this project, in order (full detail in DECISIONS.md)
 
@@ -78,20 +90,31 @@ online local model" — installed via winget, Qwen3 14B pulled) are in place. Ev
    couldn't be validated without a larger dataset).
 2. Scaling the local arm past ~2-4 concurrent sessions would need vLLM instead of Ollama — a real,
    known, logged tradeoff, not implemented (legitimately out of scope for what was asked).
-3. Committing this work to git — nothing has been committed yet this session (all changes are
-   untracked/working-tree). Only do this if/when the user explicitly asks.
+3. The quality-escalation cascade's demo threshold (-0.15) is not a validated production default,
+   and confident hallucination is a known, measured blind spot (see `reports/quality_eval_
+   baseline.md`) — logged as real candidates for future iteration, not implemented here.
+
+## Git
+
+This is now a real, pushed git history (`origin/main` on GitHub, `TJ1234567890/Hybrid-LLM-
+Processor`) — every phase from the initial build through the quality-escalation cascade is
+committed and pushed, not sitting as an untracked working tree. Commit at each meaningful
+checkpoint and push promptly, per explicit instruction.
 
 ## How to resume this session
 
-1. Read this file, then `DECISIONS.md` (top entries = most recent), then `reports/
-   EVALUATION_REPORT.md` for the final state of all four resume-relevant numbers.
-2. Run `.venv/Scripts/python.exe -m pytest -m "unit or integration" -v` (94 unit + 11 integration
-   expected, zero skips) to confirm nothing has regressed. Requires the venv, spaCy model, and a
-   running Ollama with `qwen3:14b` pulled (`ollama serve` + `ollama list` to check).
+1. Read this file, then `DECISIONS.md` (top entries = most recent), then `SNAPSHOT_BEFORE_
+   ESCALATION.md` / `SNAPSHOT_AFTER_ESCALATION.md` for the full current-state picture, or
+   `reports/EVALUATION_REPORT.md` for just the original four resume-relevant numbers.
+2. Run `.venv/Scripts/python.exe -m pytest -m "unit or integration" -v` (119 tests expected, zero
+   skips) to confirm nothing has regressed. Requires the venv, spaCy model, and a running Ollama
+   with `qwen3:14b` pulled (`ollama serve` + `ollama list` to check).
 3. `frontend/`: `npm run build` to confirm the dashboard still compiles (Node.js at
    `C:\Users\tejes\AppData\Local\Programs\Nodejs` or wherever winget placed it, not on PATH by
    default in a fresh shell — see DECISIONS.md for the exact pattern used all session).
 4. Everything in "Not started yet" above is optional polish, not a blocker — the project satisfies
-   its own Definition of Done as written.
-5. Keep updating this file and `DECISIONS.md` if more work happens, and keep actually running
-   things — ten real bugs this session were invisible to code review and only found by execution.
+   its own Definition of Done as written, twice over (original four bullets, then the escalation
+   scope expansion).
+5. Keep updating this file and `DECISIONS.md` if more work happens, keep actually running things
+   (ten real bugs plus one real hallucination limitation this project found were all invisible to
+   code review and only found by execution), and keep committing + pushing at each checkpoint.
