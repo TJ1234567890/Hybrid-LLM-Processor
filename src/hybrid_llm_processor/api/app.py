@@ -60,6 +60,7 @@ def create_app(
                 destination=d.destination,
                 reason=d.reason,
                 backend=d.response.backend if d.response else None,
+                model=d.response.model if d.response else None,
                 latency_ms=d.response.latency_ms if d.response else None,
                 estimated_cost_usd=d.response.estimated_cost_usd if d.response else None,
                 error=d.error,

@@ -50,6 +50,26 @@ async def test_process_low_sensitivity_routes_to_cloud(tmp_path):
     await audit.close()
 
 
+async def test_process_reports_which_model_handled_each_segment(tmp_path):
+    """The dashboard's post-send routing feedback needs to say which LLM
+    actually answered, not just which arm (local/cloud) -- this is the field
+    it reads.
+    """
+    cloud = FakeLLMClient(backend="stub_cloud", model="gemini-flash-lite-latest")
+    local = FakeLLMClient(backend="local", model="qwen3:14b")
+    finding = PiiFinding(entity_type="US_SSN", start=0, end=5, score=0.9, text="")
+    detector = FakeDetector([finding])
+    client, audit = await _make_client(tmp_path, detector=detector, local_client=local, cloud_client=cloud)
+
+    response = await client.post("/process", json={"prompt": "12345 rest is benign text"})
+
+    body = response.json()
+    segments = {s["destination"]: s["model"] for s in body["segments"]}
+    assert segments["local"] == "qwen3:14b"
+    assert segments["cloud"] == "gemini-flash-lite-latest"
+    await audit.close()
+
+
 async def test_process_sensitive_content_never_reaches_cloud(tmp_path):
     cloud = FakeLLMClient(backend="stub_cloud")
     finding = PiiFinding(entity_type="US_SSN", start=0, end=100, score=0.9, text="")

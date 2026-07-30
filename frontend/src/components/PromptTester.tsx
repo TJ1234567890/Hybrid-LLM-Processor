@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { submitPrompt } from "../api";
+import { submitPrompt, type ProcessResponse } from "../api";
 
 interface Props {
   onSubmitted: () => void;
@@ -11,20 +11,39 @@ const EXAMPLE_PROMPTS = [
   "Design a fault-tolerant distributed job scheduler.",
 ];
 
+// Same mapping RecentActivityTable uses -- kept as its own copy rather than
+// a shared import, matching this codebase's existing pattern of each
+// component owning its own small color map (see CircuitBreakerBadge).
+const DESTINATION_COLOR: Record<string, string> = {
+  local: "var(--series-local)",
+  cloud: "var(--series-cloud)",
+  blocked: "var(--series-blocked)",
+};
+
+function humanizeReason(reason: string): string {
+  return reason
+    .split(":")
+    .map((part) => part.replace(/_/g, " "))
+    .join(" — ");
+}
+
 export function PromptTester({ onSubmitted }: Props) {
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lastResult, setLastResult] = useState<ProcessResponse | null>(null);
 
   async function handleSubmit(text: string) {
     if (!text.trim() || busy) return;
     setBusy(true);
     setError(null);
     try {
-      await submitPrompt(text);
+      const result = await submitPrompt(text);
+      setLastResult(result);
       onSubmitted();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      setLastResult(null);
     } finally {
       setBusy(false);
     }
@@ -89,6 +108,60 @@ export function PromptTester({ onSubmitted }: Props) {
         ))}
       </div>
       {error && <div style={{ color: "var(--status-critical)", fontSize: 13, marginTop: 8 }}>{error}</div>}
+
+      {lastResult && (
+        <div
+          style={{
+            marginTop: 14,
+            paddingTop: 14,
+            borderTop: "1px solid var(--border)",
+          }}
+        >
+          <div style={{ color: "var(--text-secondary)", fontSize: 12, marginBottom: 8 }}>
+            Routed to {lastResult.segments.length}{" "}
+            {lastResult.segments.length === 1 ? "segment" : "segments"}:
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {lastResult.segments.map((segment) => (
+              <div
+                key={segment.segment_index}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  fontSize: 13,
+                  color: "var(--text-primary)",
+                }}
+              >
+                <span
+                  aria-hidden
+                  style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: "50%",
+                    background: DESTINATION_COLOR[segment.destination] ?? "var(--text-secondary)",
+                    flexShrink: 0,
+                  }}
+                />
+                <span style={{ fontWeight: 600, textTransform: "capitalize" }}>
+                  {segment.destination}
+                </span>
+                {segment.model && (
+                  <span style={{ color: "var(--text-secondary)" }}>({segment.model})</span>
+                )}
+                <span style={{ color: "var(--text-secondary)" }}>
+                  — {humanizeReason(segment.reason)}
+                </span>
+                {segment.mean_logprob !== null && (
+                  <span style={{ color: "var(--text-secondary)", fontSize: 12 }}>
+                    logprob {segment.mean_logprob.toFixed(3)}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

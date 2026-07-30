@@ -17,6 +17,7 @@ class SegmentResult(BaseModel):
     destination: Destination
     reason: str
     backend: str | None = None
+    model: str | None = None
     latency_ms: float | None = None
     estimated_cost_usd: float | None = None
     error: str | None = None

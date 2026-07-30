@@ -39,9 +39,11 @@ export interface SegmentResult {
   destination: "local" | "cloud" | "blocked";
   reason: string;
   backend: string | null;
+  model: string | null;
   latency_ms: number | null;
   estimated_cost_usd: number | null;
   error: string | null;
+  mean_logprob: number | null;
 }
 
 export interface ProcessResponse {
